@@ -1,0 +1,189 @@
+from bs4 import BeautifulSoup
+
+from selenium import webdriver
+from selenium.webdriver.common.by import By
+from selenium.webdriver.support.ui import WebDriverWait
+from selenium.webdriver.support import expected_conditions as EC
+
+from datetime import datetime, timedelta
+import time
+import os
+import json
+
+from src.utils.forcast_utils import (
+    process_accu_hours,
+    process_accu_temperature,
+    process_accu_humidity,
+    process_accu_wind,
+    forecasts_urls
+)
+from paths import Paths
+
+def scrape_accu_weather(url, timeout=60):
+
+    # Firefox options setup
+    options = webdriver.FirefoxOptions()
+
+    # # Headless mode setup
+    # options.headless = True
+
+    # Handle reliability and performance
+    options.add_argument("--headless")
+    options.add_argument("--no-sandbox")
+    options.add_argument("--disable-gpu")
+    options.add_argument("--disable-dev-shm-usage")
+    options.add_argument("--disable-infobars")
+    options.add_argument("--disable-extensions")
+    options.add_argument("--start-maximized")
+    options.add_argument("--window-size=1920,1080")
+    options.set_preference("dom.webdriver.enabled", False)  # Disable WebDriver detection
+
+    print(f"[INFO] Scraping URL: {url}")
+    scraping_time = datetime.now()
+    html = None
+
+    driver = webdriver.Firefox(options=options)
+
+    try:
+        driver.set_page_load_timeout(timeout)
+
+        print("[INFO] Loading page...")
+        driver.get(url)
+
+        # Wait for full page ready state
+        WebDriverWait(driver, timeout).until(
+            lambda d: d.execute_script("return document.readyState") == "complete"
+        )
+
+        print("[INFO] Waiting for key content...")
+        WebDriverWait(driver, timeout).until(
+            EC.any_of(
+                EC.presence_of_element_located((By.CSS_SELECTOR, ".current-weather")),
+                EC.presence_of_element_located((By.CSS_SELECTOR, ".forecast-container")),
+                EC.presence_of_element_located((By.TAG_NAME, "body"))
+            )
+        )
+
+        time.sleep(2)  # Optional buffer
+        html = driver.page_source
+        print("[SUCCESS] Content retrieved.")
+
+    except Exception as e:
+        print(f"[ERROR] Scraping failed: {e}")
+
+    finally:
+        if driver:
+            try:
+                driver.quit()
+                print("[INFO] Browser closed.")
+            except Exception as ex:
+                print(f"[WARN] Browser already closed: {ex}")
+
+    return html, scraping_time
+
+
+def parse_accu_html(html_content):
+
+    try:
+        soup = BeautifulSoup(html_content, "html.parser")
+    except Exception as ex:
+        print(f"[Error] Failed to parse page html content, {ex}")
+        return []
+
+    cards_div = soup.find("div", {"class" : "hourly-wrapper content-module"})
+
+    if cards_div:
+        card_divs = cards_div.find_all("div", {"class" : "accordion-item hour"})
+
+        if card_divs:
+            cards_data = []
+            for card_div in card_divs:
+                card_data = {}
+                top_div = card_div.find("div", {"class" : "hourly-card-top"})
+                if top_div:
+                    sub_top_div = top_div.find("div", {"class" : "hourly-card-subcontaint"})
+                    if sub_top_div:
+                        hour = sub_top_div.find("h2", {"class" : "date"}).text.strip()
+                        temp = sub_top_div.find("div", {"class" : "temp metric"}).text.strip()
+                        if hour:
+                            card_data["Hour"] = hour
+                        if temp:
+                            card_data["Temperature"] = temp
+                weather_details_div = card_div.find("div", {"class" : "panel no-realfeel-phrase"})
+                if weather_details_div:
+                    paragraphs = weather_details_div.find_all("p")
+                    if paragraphs:
+                        for p in paragraphs:
+                            key = p.contents[0].strip()
+                            value = p.find('span', {"class" : "value"}).text
+                            card_data[key] = value
+                weather_details_div_2 = card_div.find("div", {"class" : "accordion-item-content"})
+                if weather_details_div_2:
+                    weather_details_div_sub = weather_details_div_2.find("div", {"class" : "panel no-realfeel-phrase"})
+                    if weather_details_div_sub:
+                        paragraphs = weather_details_div_sub.find_all("p")
+                        if paragraphs:
+                            for p in paragraphs:
+                                key = p.contents[0].strip()
+                                value = p.find('span', {"class" : "value"}).text
+                                card_data[key] = value
+                cards_data.append(card_data)
+            return cards_data
+        else:
+            return []
+    else:
+        return []
+    
+
+def process_accu_output(forecasts, scraping_time, day_num):
+    
+    base_date = datetime.today().replace(hour=0, minute=0, second=0, microsecond=0)
+    base_date += timedelta(days=day_num)
+    if scraping_time.hour >= 23:
+        base_date += timedelta(days=1)
+
+    processed_forecasts = []
+    for forecast in forecasts:
+
+        timestamp = base_date + timedelta(hours=process_accu_hours(forecast["Hour"]))
+        temperature = process_accu_temperature(forecast["Temperature"])
+        humidity = process_accu_humidity(forecast["Humidity"])
+        wind_speed, wind_direction = process_accu_wind(forecast["Wind"])
+
+        results = {
+            "timestamp" : timestamp.strftime('%Y-%m-%d %H:%M:%S'),
+            "temperature_c" : temperature,
+            "humidity_percent" : humidity,
+            "wind_speed_kmph" : wind_speed,
+            "wind_direction_deg" : wind_direction
+        }
+
+        # Validating results - check for nulls
+        for k, v in results.items():
+            if v is None:
+                if len(processed_forecasts) != 0:
+                    # replace null value with nearest value
+                    results[k] = processed_forecasts[-1][k]
+                else:
+                    # replace null value with 0
+                    results[k] = 0
+        processed_forecasts.append(results)
+
+    return processed_forecasts
+
+
+def get_forecasts():
+    results = {}
+    for city, urls in forecasts_urls.items():
+        results[city] = []
+        for day_num, url in enumerate(urls):
+            html_content, scraping_time = scrape_accu_weather(url)
+            forecasts = parse_accu_html(html_content)
+            outputs = process_accu_output(forecasts, scraping_time, day_num)
+            print(outputs)
+            results[city].append(outputs)
+
+    with open(os.path.join(Paths.FORECASTS_OUTPUTS_DIR, Paths.FORECASTS_FILE_NAME), "w") as output_file:
+        json.dump(results, output_file, indent=4)
+
+    return results

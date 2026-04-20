@@ -1,0 +1,12 @@
+[server]
+# Maximum file upload size in MB (default is 200MB)
+# Set to 1000MB (1GB) to handle large CSV files
+maxUploadSize = 1000
+
+# Maximum message size in MB
+maxMessageSize = 1000
+
+# Enable CORS for file uploads
+enableCORS = false
+enableXsrfProtection = false
+
