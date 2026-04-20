@@ -250,7 +250,9 @@ def main():
 
         uploaded_forecast = None
         if st.button("▶️ Run Forecasting"):
-            if get_forecasts():
+            with st.spinner("Fetching weather forecasts..."):
+                forecast_result = get_forecasts()
+            if forecast_result:
                 try:
                     with open(os.path.join(Paths.FORECASTS_OUTPUTS_DIR, "accu_weather_forecasts.json"), "r") as f:
                         forecast_text = f.read()
@@ -259,6 +261,8 @@ def main():
                         st.success("✅ Forecasting data is loaded successfully")
                 except Exception as e:
                     st.error(f"❌ Failed to load forecast file: {e}")
+            else:
+                st.warning("⚠️ Live forecasting is not available in this environment (requires browser). Please use Option 2 to upload a forecast file instead.")
 
         st.markdown("**OR**")
 

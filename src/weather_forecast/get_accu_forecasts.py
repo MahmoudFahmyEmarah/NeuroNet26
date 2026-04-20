@@ -173,17 +173,28 @@ def process_accu_output(forecasts, scraping_time, day_num):
 
 
 def get_forecasts():
-    results = {}
-    for city, urls in forecasts_urls.items():
-        results[city] = []
-        for day_num, url in enumerate(urls):
-            html_content, scraping_time = scrape_accu_weather(url)
-            forecasts = parse_accu_html(html_content)
-            outputs = process_accu_output(forecasts, scraping_time, day_num)
-            print(outputs)
-            results[city].append(outputs)
+    try:
+        results = {}
+        for city, urls in forecasts_urls.items():
+            results[city] = []
+            for day_num, url in enumerate(urls):
+                html_content, scraping_time = scrape_accu_weather(url)
+                if html_content is None:
+                    print(f"[WARN] Skipping {city} day {day_num} — scraping returned no content")
+                    continue
+                forecasts = parse_accu_html(html_content)
+                outputs = process_accu_output(forecasts, scraping_time, day_num)
+                print(outputs)
+                results[city].append(outputs)
 
-    with open(os.path.join(Paths.FORECASTS_OUTPUTS_DIR, Paths.FORECASTS_FILE_NAME), "w") as output_file:
-        json.dump(results, output_file, indent=4)
+        if not any(results.values()):
+            print("[ERROR] No forecast data could be scraped")
+            return None
 
-    return results
+        with open(os.path.join(Paths.FORECASTS_OUTPUTS_DIR, Paths.FORECASTS_FILE_NAME), "w") as output_file:
+            json.dump(results, output_file, indent=4)
+
+        return results
+    except Exception as e:
+        print(f"[ERROR] Forecasting failed: {e}")
+        return None
