@@ -1,10 +1,5 @@
 from bs4 import BeautifulSoup
 
-from selenium import webdriver
-from selenium.webdriver.common.by import By
-from selenium.webdriver.support.ui import WebDriverWait
-from selenium.webdriver.support import expected_conditions as EC
-
 from datetime import datetime, timedelta
 import time
 import os
@@ -19,13 +14,16 @@ from src.utils.forcast_utils import (
 )
 from paths import Paths
 
-def scrape_accu_weather(url, timeout=60):
+
+def _scrape_with_selenium(url, timeout=60):
+    """Primary method: scrape using Selenium + Firefox (local/Docker environments)."""
+    from selenium import webdriver
+    from selenium.webdriver.common.by import By
+    from selenium.webdriver.support.ui import WebDriverWait
+    from selenium.webdriver.support import expected_conditions as EC
 
     # Firefox options setup
     options = webdriver.FirefoxOptions()
-
-    # # Headless mode setup
-    # options.headless = True
 
     # Handle reliability and performance
     options.add_argument("--headless")
@@ -38,10 +36,7 @@ def scrape_accu_weather(url, timeout=60):
     options.add_argument("--window-size=1920,1080")
     options.set_preference("dom.webdriver.enabled", False)  # Disable WebDriver detection
 
-    print(f"[INFO] Scraping URL: {url}")
-    scraping_time = datetime.now()
     html = None
-
     driver = webdriver.Firefox(options=options)
 
     try:
@@ -66,10 +61,10 @@ def scrape_accu_weather(url, timeout=60):
 
         time.sleep(2)  # Optional buffer
         html = driver.page_source
-        print("[SUCCESS] Content retrieved.")
+        print("[SUCCESS] Content retrieved via Selenium.")
 
     except Exception as e:
-        print(f"[ERROR] Scraping failed: {e}")
+        print(f"[ERROR] Selenium scraping failed: {e}")
 
     finally:
         if driver:
@@ -78,6 +73,53 @@ def scrape_accu_weather(url, timeout=60):
                 print("[INFO] Browser closed.")
             except Exception as ex:
                 print(f"[WARN] Browser already closed: {ex}")
+
+    return html
+
+
+def _scrape_with_cloudscraper(url, timeout=60):
+    """Fallback method: scrape using cloudscraper (cloud environments without a browser)."""
+    import cloudscraper
+
+    html = None
+    scraper = cloudscraper.create_scraper(
+        browser={
+            'browser': 'firefox',
+            'platform': 'windows',
+            'mobile': False
+        }
+    )
+
+    try:
+        print("[INFO] Fetching page via cloudscraper...")
+        response = scraper.get(url, timeout=timeout)
+        response.raise_for_status()
+        html = response.text
+        print("[SUCCESS] Content retrieved via cloudscraper.")
+    except Exception as e:
+        print(f"[ERROR] Cloudscraper fetch failed: {e}")
+
+    return html
+
+
+def scrape_accu_weather(url, timeout=60):
+    """Scrape AccuWeather: try Selenium/Firefox first, fall back to cloudscraper."""
+    print(f"[INFO] Scraping URL: {url}")
+    scraping_time = datetime.now()
+    html = None
+
+    # Primary: try Selenium + Firefox
+    try:
+        html = _scrape_with_selenium(url, timeout)
+    except Exception as e:
+        print(f"[WARN] Selenium not available ({e}), falling back to cloudscraper...")
+
+    # Fallback: use cloudscraper if Selenium failed or is unavailable
+    if html is None:
+        try:
+            html = _scrape_with_cloudscraper(url, timeout)
+        except Exception as e:
+            print(f"[ERROR] Cloudscraper fallback also failed: {e}")
 
     return html, scraping_time
 
