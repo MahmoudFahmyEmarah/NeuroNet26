@@ -4,6 +4,9 @@ from datetime import datetime, timedelta
 import time
 import os
 import json
+import logging
+
+logger = logging.getLogger(__name__)
 
 from src.utils.forcast_utils import (
     process_accu_hours,
@@ -104,22 +107,37 @@ def _scrape_with_cloudscraper(url, timeout=60):
 
 def scrape_accu_weather(url, timeout=60):
     """Scrape AccuWeather: try Selenium/Firefox first, fall back to cloudscraper."""
-    print(f"[INFO] Scraping URL: {url}")
+    logger.info(f"Scraping URL: {url}")
     scraping_time = datetime.now()
     html = None
+    method_used = None
 
     # Primary: try Selenium + Firefox
     try:
         html = _scrape_with_selenium(url, timeout)
+        if html:
+            method_used = "Selenium/Firefox"
     except Exception as e:
-        print(f"[WARN] Selenium not available ({e}), falling back to cloudscraper...")
+        logger.warning(f"Selenium not available ({e}), falling back to cloudscraper...")
 
     # Fallback: use cloudscraper if Selenium failed or is unavailable
     if html is None:
         try:
             html = _scrape_with_cloudscraper(url, timeout)
+            if html:
+                method_used = "cloudscraper"
         except Exception as e:
-            print(f"[ERROR] Cloudscraper fallback also failed: {e}")
+            logger.error(f"Cloudscraper fallback also failed: {e}")
+
+    # Log result summary
+    if html:
+        has_hourly_data = "hourly-wrapper" in html
+        logger.info(f"Scraping succeeded using [{method_used}] | HTML length: {len(html)} chars | Contains hourly data: {has_hourly_data}")
+        if not has_hourly_data:
+            logger.warning(f"HTML retrieved but does NOT contain expected 'hourly-wrapper' div. The page may not have rendered forecast data.")
+            logger.debug(f"First 500 chars of HTML: {html[:500]}")
+    else:
+        logger.error(f"Both scraping methods failed for URL: {url}")
 
     return html, scraping_time
 
@@ -216,27 +234,40 @@ def process_accu_output(forecasts, scraping_time, day_num):
 
 def get_forecasts():
     try:
+        logger.info("========== Starting forecast collection ==========")
         results = {}
         for city, urls in forecasts_urls.items():
             results[city] = []
+            logger.info(f"--- Processing city: {city} ({len(urls)} day(s)) ---")
             for day_num, url in enumerate(urls):
                 html_content, scraping_time = scrape_accu_weather(url)
                 if html_content is None:
-                    print(f"[WARN] Skipping {city} day {day_num} — scraping returned no content")
+                    logger.warning(f"Skipping {city} day {day_num} — scraping returned no content")
                     continue
                 forecasts = parse_accu_html(html_content)
+                logger.info(f"{city} day {day_num}: parsed {len(forecasts)} hourly forecasts from HTML")
+                if forecasts:
+                    logger.info(f"{city} day {day_num} sample (first record): {json.dumps(forecasts[0], indent=2)}")
+                else:
+                    logger.warning(f"{city} day {day_num}: parsed 0 forecasts — HTML may not contain expected data")
                 outputs = process_accu_output(forecasts, scraping_time, day_num)
-                print(outputs)
+                if outputs:
+                    logger.info(f"{city} day {day_num} processed sample (first record): {json.dumps(outputs[0], indent=2)}")
                 results[city].append(outputs)
 
+        # Final summary
+        total_records = sum(len(day) for city_data in results.values() for day in city_data)
+        logger.info(f"========== Forecast collection complete: {len(results)} city/cities, {total_records} total records ==========")
+
         if not any(results.values()):
-            print("[ERROR] No forecast data could be scraped")
+            logger.error("No forecast data could be scraped from any city")
             return None
 
         with open(os.path.join(Paths.FORECASTS_OUTPUTS_DIR, Paths.FORECASTS_FILE_NAME), "w") as output_file:
             json.dump(results, output_file, indent=4)
+        logger.info(f"Forecasts saved to {os.path.join(Paths.FORECASTS_OUTPUTS_DIR, Paths.FORECASTS_FILE_NAME)}")
 
         return results
     except Exception as e:
-        print(f"[ERROR] Forecasting failed: {e}")
+        logger.error(f"Forecasting failed: {e}", exc_info=True)
         return None
