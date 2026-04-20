@@ -147,7 +147,7 @@ def parse_accu_html(html_content):
     try:
         soup = BeautifulSoup(html_content, "html.parser")
     except Exception as ex:
-        print(f"[Error] Failed to parse page html content, {ex}")
+        logger.error(f"Failed to parse page html content: {ex}")
         return []
 
     cards_div = soup.find("div", {"class" : "hourly-wrapper content-module"})
@@ -163,20 +163,22 @@ def parse_accu_html(html_content):
                 if top_div:
                     sub_top_div = top_div.find("div", {"class" : "hourly-card-subcontaint"})
                     if sub_top_div:
-                        hour = sub_top_div.find("h2", {"class" : "date"}).text.strip()
-                        temp = sub_top_div.find("div", {"class" : "temp metric"}).text.strip()
-                        if hour:
-                            card_data["Hour"] = hour
-                        if temp:
-                            card_data["Temperature"] = temp
+                        hour_el = sub_top_div.find("h2", {"class" : "date"})
+                        temp_el = sub_top_div.find("div", {"class" : "temp metric"}) or sub_top_div.find("div", {"class" : "temp"})
+                        if hour_el:
+                            card_data["Hour"] = hour_el.text.strip()
+                        if temp_el:
+                            card_data["Temperature"] = temp_el.text.strip()
                 weather_details_div = card_div.find("div", {"class" : "panel no-realfeel-phrase"})
                 if weather_details_div:
                     paragraphs = weather_details_div.find_all("p")
                     if paragraphs:
                         for p in paragraphs:
-                            key = p.contents[0].strip()
-                            value = p.find('span', {"class" : "value"}).text
-                            card_data[key] = value
+                            if p.contents:
+                                key = p.contents[0].strip()
+                                value_el = p.find('span', {"class" : "value"})
+                                if value_el:
+                                    card_data[key] = value_el.text
                 weather_details_div_2 = card_div.find("div", {"class" : "accordion-item-content"})
                 if weather_details_div_2:
                     weather_details_div_sub = weather_details_div_2.find("div", {"class" : "panel no-realfeel-phrase"})
@@ -184,14 +186,21 @@ def parse_accu_html(html_content):
                         paragraphs = weather_details_div_sub.find_all("p")
                         if paragraphs:
                             for p in paragraphs:
-                                key = p.contents[0].strip()
-                                value = p.find('span', {"class" : "value"}).text
-                                card_data[key] = value
-                cards_data.append(card_data)
+                                if p.contents:
+                                    key = p.contents[0].strip()
+                                    value_el = p.find('span', {"class" : "value"})
+                                    if value_el:
+                                        card_data[key] = value_el.text
+                if card_data:
+                    cards_data.append(card_data)
+                else:
+                    logger.debug(f"Skipping empty card: {card_div.get_text(strip=True)[:100]}")
             return cards_data
         else:
+            logger.warning("No 'accordion-item hour' divs found inside hourly-wrapper")
             return []
     else:
+        logger.warning("No 'hourly-wrapper content-module' div found in HTML")
         return []
     
 
