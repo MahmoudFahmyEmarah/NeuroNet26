@@ -33,6 +33,9 @@ def load_data(file_path=None):
         # Use Polars to read CSV with automatic type inference
         df = pl.read_csv(file_path)
         
+        # Normalize column names: lowercase and strip whitespace
+        df = df.rename({col: col.strip().lower() for col in df.columns})
+        
         # Convert timestamp to datetime
         df = df.with_columns(pl.col("timestamp").str.to_datetime())
 

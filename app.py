@@ -319,6 +319,8 @@ def main():
             try:
                 # For uploaded files, we'll read directly with Polars
                 data_polars = pl.read_csv(uploaded_file)
+                # Normalize column names: lowercase and strip whitespace
+                data_polars = data_polars.rename({col: col.strip().lower() for col in data_polars.columns})
                 data_polars = data_polars.with_columns(pl.col("timestamp").str.to_datetime())
                 try:
                     data_polars = data_polars.with_columns([pl.col("is_coastal").cast(pl.Int8)])
@@ -330,6 +332,8 @@ def main():
                 try:
                     # Fall back to pandas if Polars fails
                     pandas_df = pd.read_csv(uploaded_file)
+                    # Normalize column names: lowercase and strip whitespace
+                    pandas_df.columns = [col.strip().lower() for col in pandas_df.columns]
                     pandas_df['timestamp'] = pd.to_datetime(pandas_df['timestamp'])
                     try:
                         pandas_df["is_coastal"] = pandas_df["is_coastal"].astype(int)

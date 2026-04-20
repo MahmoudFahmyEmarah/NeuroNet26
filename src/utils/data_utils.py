@@ -25,6 +25,8 @@ def load_data(file_path=None):
     
     try:
         df = pd.read_csv(file_path)
+        # Normalize column names: lowercase and strip whitespace
+        df.columns = [col.strip().lower() for col in df.columns]
         # Convert timestamp to datetime
         df['timestamp'] = pd.to_datetime(df['timestamp'])
         try:
